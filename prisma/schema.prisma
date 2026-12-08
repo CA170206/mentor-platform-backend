@@ -1,0 +1,102 @@
+
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  MENTOR
+  STUDENT
+}
+
+enum SessionStatus {
+  PENDING
+  ACTIVE
+  COMPLETED
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  role         UserRole
+
+  profile Profile?
+
+  mentorSessions  Session[] @relation("MentorSessions")
+  studentSessions Session[] @relation("StudentSessions")
+
+  messages Message[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Profile {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  fullName  String
+  bio       String?
+  avatarUrl String?
+  skills    String[] @default([])
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Session {
+  id        String        @id @default(cuid())
+  title     String?
+  joinCode  String        @unique
+  status    SessionStatus @default(PENDING)
+
+  mentorId  String
+  studentId String?
+
+  mentor  User  @relation("MentorSessions", fields: [mentorId], references: [id])
+  student User? @relation("StudentSessions", fields: [studentId], references: [id])
+
+  messages      Message[]
+  codeSnapshots CodeSnapshot[]
+
+  startedAt DateTime?
+  endedAt   DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([mentorId])
+  @@index([studentId])
+  @@index([status])
+}
+
+model Message {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+
+  sessionId String
+  senderId  String
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  sender  User    @relation(fields: [senderId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+model CodeSnapshot {
+  id        String   @id @default(cuid())
+  code      String   @db.Text
+  language  String   @default("javascript")
+
+  sessionId String
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@index([sessionId, createdAt])
+}
