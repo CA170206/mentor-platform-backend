@@ -1,4 +1,3 @@
-
 generator client {
   provider = "prisma-client"
   output   = "../generated/prisma"
@@ -19,45 +18,130 @@ enum SessionStatus {
   COMPLETED
 }
 
+enum MentorshipStatus {
+  PENDING
+  ACTIVE
+  REJECTED
+  ENDED
+}
+
+enum ConnectionRequestStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+
 model User {
   id           String   @id @default(cuid())
+  publicId     String   @unique
   email        String   @unique
   passwordHash String
   role         UserRole
 
   profile Profile?
 
+  mentorRelationships  Mentorship[] @relation("MentorRelationships")
+  studentRelationships Mentorship[] @relation("StudentRelationships")
+
+  mentorConnectionRequests  ConnectionRequest[] @relation("MentorConnectionRequests")
+  studentConnectionRequests ConnectionRequest[] @relation("StudentConnectionRequests")
+  sentConnectionRequests    ConnectionRequest[] @relation("SentConnectionRequests")
+
   mentorSessions  Session[] @relation("MentorSessions")
   studentSessions Session[] @relation("StudentSessions")
 
-  messages Message[]
+  sentMessages     Message[] @relation("SentMessages")
+  receivedMessages Message[] @relation("ReceivedMessages")
+
+  codeSnapshots CodeSnapshot[]
+
+  notifications      Notification[] @relation("UserNotifications")
+  actedNotifications Notification[] @relation("NotificationActor")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
 model Profile {
-  id        String   @id @default(cuid())
-  userId    String   @unique
-  fullName  String
-  bio       String?
-  avatarUrl String?
-  skills    String[] @default([])
+  id                     String   @id @default(cuid())
+  userId                 String   @unique
+  fullName               String
+  bio                    String?
+  avatarUrl              String?
+  skills                 String[] @default([])
+  headline               String?
+  education              String?
+  interests              String[] @default([])
+  learningGoals          String?
+  experienceYears        Int?
+  expertise              String[] @default([])
+  availabilityStatus     String   @default("Available")
+  availabilitySchedule   Json?
+  sessionDurationMinutes Int      @default(45)
+  updatedAt              DateTime @default(now()) @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
-model Session {
-  id        String        @id @default(cuid())
-  title     String?
-  joinCode  String        @unique
-  status    SessionStatus @default(PENDING)
-
+model Mentorship {
+  id        String           @id @default(cuid())
   mentorId  String
-  studentId String?
+  studentId String
+  status    MentorshipStatus @default(PENDING)
+  note      String?          @db.Text
 
-  mentor  User  @relation("MentorSessions", fields: [mentorId], references: [id])
-  student User? @relation("StudentSessions", fields: [studentId], references: [id])
+  mentor  User @relation("MentorRelationships", fields: [mentorId], references: [id], onDelete: Cascade)
+  student User @relation("StudentRelationships", fields: [studentId], references: [id], onDelete: Cascade)
+
+  sessions Session[]
+  messages Message[]
+
+  respondedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([mentorId, status])
+  @@index([studentId, status])
+  @@index([mentorId, studentId])
+}
+
+model ConnectionRequest {
+  id            String                  @id @default(cuid())
+  mentorId      String
+  studentId     String
+  requestedById String
+  status        ConnectionRequestStatus @default(PENDING)
+  note          String?                 @db.Text
+  respondedAt   DateTime?
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @updatedAt
+
+  mentor      User @relation("MentorConnectionRequests", fields: [mentorId], references: [id], onDelete: Cascade)
+  student     User @relation("StudentConnectionRequests", fields: [studentId], references: [id], onDelete: Cascade)
+  requestedBy User @relation("SentConnectionRequests", fields: [requestedById], references: [id], onDelete: Cascade)
+
+  @@index([mentorId, status])
+  @@index([studentId, status])
+  @@index([requestedById, status])
+  @@index([mentorId, studentId])
+}
+
+model Session {
+  id           String        @id @default(cuid())
+  title        String?
+  topic        String?
+  joinCode     String        @unique
+  status       SessionStatus @default(PENDING)
+  scheduledFor DateTime?
+
+  mentorId     String
+  studentId    String?
+  mentorshipId String?
+
+  mentor     User        @relation("MentorSessions", fields: [mentorId], references: [id])
+  student    User?       @relation("StudentSessions", fields: [studentId], references: [id])
+  mentorship Mentorship? @relation(fields: [mentorshipId], references: [id], onDelete: SetNull)
 
   messages      Message[]
   codeSnapshots CodeSnapshot[]
@@ -70,33 +154,63 @@ model Session {
 
   @@index([mentorId])
   @@index([studentId])
+  @@index([mentorshipId])
   @@index([status])
 }
 
 model Message {
-  id        String   @id @default(cuid())
-  content   String   @db.Text
+  id      String @id @default(cuid())
+  content String @db.Text
+
+  sessionId    String?
+  mentorshipId String?
+  senderId     String
+  receiverId   String?
+
+  session    Session?    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  mentorship Mentorship? @relation(fields: [mentorshipId], references: [id], onDelete: Cascade)
+  sender     User        @relation("SentMessages", fields: [senderId], references: [id])
+  receiver   User?       @relation("ReceivedMessages", fields: [receiverId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([sessionId, createdAt])
+  @@index([mentorshipId, createdAt])
+  @@index([senderId, receiverId, createdAt])
+}
+
+model CodeSnapshot {
+  id       String  @id @default(cuid())
+  code     String  @db.Text
+  language String  @default("javascript")
+  label    String?
 
   sessionId String
-  senderId  String
+  authorId  String?
 
   session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  sender  User    @relation(fields: [senderId], references: [id])
+  author  User?   @relation(fields: [authorId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
 
   @@index([sessionId, createdAt])
 }
 
-model CodeSnapshot {
-  id        String   @id @default(cuid())
-  code      String   @db.Text
-  language  String   @default("javascript")
+model Notification {
+  id          String  @id @default(cuid())
+  recipientId String
+  actorId     String?
+  type        String
+  title       String
+  message     String  @db.Text
+  href        String?
+  isRead      Boolean @default(false)
 
-  sessionId String
-  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  recipient User  @relation("UserNotifications", fields: [recipientId], references: [id], onDelete: Cascade)
+  actor     User? @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
 
   createdAt DateTime @default(now())
 
-  @@index([sessionId, createdAt])
+  @@index([recipientId, isRead, createdAt])
+  @@index([recipientId, createdAt])
 }
