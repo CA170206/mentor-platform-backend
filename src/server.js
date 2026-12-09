@@ -23,23 +23,37 @@ import dashboardRoutes from "./routes/dashboard.routes.js";
 
 const app = express();
 
+// Trust Vercel / reverse-proxy headers (X-Forwarded-Proto, req.secure)
+app.set("trust proxy", 1);
+
 // Security and middleware
 app.use(helmet());
 
+const envCorsOrigins = [
+  process.env.CLIENT_URL,
+  ...(process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(",") : []),
+]
+  .map((o) => (typeof o === "string" ? o.trim().replace(/\/$/, "") : ""))
+  .filter(Boolean);
 
 const allowedOrigins = Array.from(
-  new Set(
-    [
-      "http://localhost:3000",
-      "https://mentor-platform-frontend-kappa.vercel.app",
-      process.env.CLIENT_URL,
-    ].filter(Boolean)
-  )
+  new Set([
+    "http://localhost:3000",
+    "https://mentor-platform-frontend-kappa.vercel.app",
+    ...envCorsOrigins,
+  ])
 );
 
 app.use(
   cors({
-    origin: allowedOrigins,
+    origin(origin, callback) {
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/$/, "");
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
     credentials: true,
   })
 );

@@ -8,13 +8,44 @@ import {
 import { generateUniquePublicId } from "../utils/publicId.js";
 
 const COOKIE_NAME = "mentor_token";
+const TOKEN_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-const cookieOptions = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === "production",
-  sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
-  path: "/",
-};
+function getHostname(urlOrHost) {
+  if (!urlOrHost) return "";
+  try {
+    if (urlOrHost.includes("://")) {
+      return new URL(urlOrHost).hostname.toLowerCase();
+    }
+    return urlOrHost.split(":")[0].toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function getCookieOptions(req) {
+  const forwardedProto = String(req?.headers?.["x-forwarded-proto"] || "")
+    .split(",")[0]
+    .trim()
+    .toLowerCase();
+  const isHttps =
+    Boolean(req?.secure) ||
+    forwardedProto === "https" ||
+    process.env.NODE_ENV === "production";
+
+  const originHost = getHostname(req?.headers?.origin);
+  const requestHost = getHostname(
+    req?.headers?.["x-forwarded-host"] || req?.headers?.host
+  );
+  const isCrossSiteBrowserRequest =
+    Boolean(originHost) && Boolean(requestHost) && originHost !== requestHost;
+
+  return {
+    httpOnly: true,
+    secure: isCrossSiteBrowserRequest ? true : isHttps,
+    sameSite: isCrossSiteBrowserRequest && isHttps ? "none" : "lax",
+    path: "/",
+  };
+}
 
 const createToken = (user) => {
   return jwt.sign(
@@ -29,10 +60,10 @@ const createToken = (user) => {
   );
 };
 
-const setAuthCookie = (res, token) => {
+const setAuthCookie = (req, res, token) => {
   res.cookie(COOKIE_NAME, token, {
-    ...cookieOptions,
-    maxAge: 24 * 60 * 60 * 1000,
+    ...getCookieOptions(req),
+    maxAge: TOKEN_MAX_AGE_MS,
   });
 };
 
@@ -165,7 +196,7 @@ export const register = async (req, res) => {
 
     const userWithSummary = await attachMentorshipSummary(createdUser);
     const token = createToken(createdUser);
-    setAuthCookie(res, token);
+    setAuthCookie(req, res, token);
 
     return res.status(201).json({
       success: true,
@@ -241,7 +272,7 @@ export const login = async (req, res) => {
 
     const userWithSummary = await attachMentorshipSummary(safeUser);
     const token = createToken(userRecord);
-    setAuthCookie(res, token);
+    setAuthCookie(req, res, token);
 
     return res.status(200).json({
       success: true,
@@ -260,7 +291,7 @@ export const login = async (req, res) => {
 
 // LOGOUT
 export const logout = (req, res) => {
-  res.clearCookie(COOKIE_NAME, cookieOptions);
+  res.clearCookie(COOKIE_NAME, getCookieOptions(req));
 
   return res.status(200).json({
     success: true,
