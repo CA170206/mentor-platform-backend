@@ -345,6 +345,24 @@ export function setupRoomSocket(httpServer, app, options = {}) {
       });
     });
 
+    socket.on("webrtc:status", ({ sessionId, status } = {}) => {
+      const room = ensureJoined(sessionId);
+      if (!room || typeof status !== "string") return;
+      const allowed = new Set([
+        "idle",
+        "connecting",
+        "connected",
+        "reconnecting",
+        "failed",
+        "disconnected",
+      ]);
+      if (!allowed.has(status)) return;
+      socket.to(`session:${sessionId}`).emit("webrtc:peer-status", {
+        fromUserId: socket.user.userId,
+        status,
+      });
+    });
+
     socket.on(
       "media:state",
       ({ sessionId, micEnabled, camEnabled, screenSharing } = {}) => {
