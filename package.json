@@ -29,5 +29,11 @@
   "devDependencies": {
     "nodemon": "^3.1.14",
     "prisma": "^7.10.1"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.js",
+    "build": "prisma generate --config prisma7.config.ts",
+    "postinstall": "prisma generate --config prisma7.config.ts",
+    "start": "node src/server.js"
   }
 }
