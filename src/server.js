@@ -27,14 +27,22 @@ const app = express();
 app.use(helmet());
 
 
+const allowedOrigins = Array.from(
+  new Set(
+    [
+      "http://localhost:3000",
+      "https://mentor-platform-frontend-kappa.vercel.app",
+      process.env.CLIENT_URL,
+    ].filter(Boolean)
+  )
+);
+
 app.use(
   cors({
-    origin: [
-      "http://localhost:3000",
-      "https://mentor-platform-frontend-kappa.vercel.app/"
-    ],
-    credentials: true
-  }));
+    origin: allowedOrigins,
+    credentials: true,
+  })
+);
 
 app.use(express.json());
 app.use(cookieParser());
@@ -88,6 +96,10 @@ const PORT = process.env.PORT || 5000;
 const httpServer = http.createServer(app);
 setupRoomSocket(httpServer, app);
 
-httpServer.listen(PORT, () => {
-  console.log(`Server running on http://localhost:${PORT}`);
-});
+if (!process.env.VERCEL) {
+  httpServer.listen(PORT, () => {
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+}
+
+export default app;
