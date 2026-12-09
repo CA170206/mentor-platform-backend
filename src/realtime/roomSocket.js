@@ -89,6 +89,10 @@ export function setupRoomSocket(httpServer, app, options = {}) {
   const allowedOrigins = options.allowedOrigins || defaultOrigins;
 
   const io = new Server(httpServer, {
+    path: "/socket.io/",
+    pingInterval: 20000,
+    pingTimeout: 30000,
+    connectTimeout: 45000,
     cors: {
       origin(origin, callback) {
         if (!origin) return callback(null, true);
@@ -96,10 +100,22 @@ export function setupRoomSocket(httpServer, app, options = {}) {
         if (allowedOrigins.has(normalized)) {
           return callback(null, true);
         }
+        console.warn(`[Socket.IO CORS] Blocked origin: ${normalized}`);
         return callback(null, false);
       },
       credentials: true,
+      methods: ["GET", "POST"],
     },
+  });
+
+  io.engine.on("connection_error", (err) => {
+    console.error("[Socket.IO Engine connection_error]", {
+      code: err?.code,
+      message: err?.message,
+      method: err?.req?.method,
+      url: err?.req?.url,
+      origin: err?.req?.headers?.origin,
+    });
   });
 
   app.set("io", io);
@@ -116,11 +132,20 @@ export function setupRoomSocket(httpServer, app, options = {}) {
       const token = cookieToken || handshakeToken;
 
       if (!token) {
+        console.warn("[Socket.IO Auth] Rejected handshake: no cookie or auth token", {
+          socketId: socket.id,
+          transport: socket.conn?.transport?.name,
+          origin: socket.handshake.headers?.origin,
+          hasCookieHeader: Boolean(socket.request.headers.cookie),
+        });
         return next(new Error("Authentication cookie missing."));
       }
 
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
       if (decoded.purpose && decoded.purpose !== "socket") {
+        console.warn("[Socket.IO Auth] Rejected handshake: invalid token purpose", {
+          socketId: socket.id,
+        });
         return next(new Error("Invalid or expired session token."));
       }
 
@@ -136,6 +161,10 @@ export function setupRoomSocket(httpServer, app, options = {}) {
       });
 
       if (!user) {
+        console.warn("[Socket.IO Auth] Rejected handshake: user not found", {
+          socketId: socket.id,
+          userId: decoded.userId,
+        });
         return next(new Error("Authenticated user not found."));
       }
 
@@ -146,13 +175,42 @@ export function setupRoomSocket(httpServer, app, options = {}) {
         fullName: user.profile?.fullName || user.email,
       };
       next();
-    } catch {
+    } catch (err) {
+      console.error("[Socket.IO Auth] Handshake verification failed:", {
+        socketId: socket.id,
+        message: err?.message || "Verification error",
+        stack: err?.stack,
+      });
       next(new Error("Invalid or expired session token."));
     }
   });
 
   io.on("connection", (socket) => {
     let joinedSessionId = null;
+    console.info("[Socket.IO Connect]", {
+      socketId: socket.id,
+      transport: socket.conn?.transport?.name,
+      userId: socket.user.userId,
+      role: socket.user.role,
+    });
+
+    socket.conn?.on("upgrade", (transport) => {
+      console.info("[Socket.IO Upgrade]", {
+        socketId: socket.id,
+        transport: transport?.name,
+        userId: socket.user.userId,
+        role: socket.user.role,
+      });
+    });
+
+    socket.on("error", (err) => {
+      console.error("[Socket.IO Socket Error]", {
+        socketId: socket.id,
+        userId: socket.user.userId,
+        message: err?.message,
+        stack: err?.stack,
+      });
+    });
 
     const cleanupMembership = (sessionId) => {
       if (!sessionId) return;
@@ -265,7 +323,9 @@ export function setupRoomSocket(httpServer, app, options = {}) {
         joinedSessionId = session.id;
         socket.join(`session:${session.id}`);
 
-        const { iceServers, turnConfigured } = getIceServersConfig();
+        const iceConfig = await getIceServersConfig(userId);
+        const { iceServers, turnConfigured, turnProvider, iceTransportPolicy } =
+          iceConfig;
         const participants = getParticipantSummary(room);
 
         socket.emit("room:joined", {
@@ -274,12 +334,23 @@ export function setupRoomSocket(httpServer, app, options = {}) {
           selfUserId: userId,
           iceServers,
           turnConfigured,
+          turnProvider,
+          iceTransportPolicy,
           participants,
           collab: {
             code: room.code,
             language: room.language,
             version: room.version,
           },
+        });
+
+        console.info("[Socket.IO Room Joined]", {
+          socketId: socket.id,
+          transport: socket.conn?.transport?.name,
+          sessionId: session.id,
+          userId,
+          role: socket.user.role,
+          participantsCount: participants.length,
         });
 
         socket.to(`session:${session.id}`).emit("room:peer-joined", {
@@ -337,11 +408,12 @@ export function setupRoomSocket(httpServer, app, options = {}) {
       });
     });
 
-    socket.on("webrtc:renegotiate-request", ({ sessionId } = {}) => {
+    socket.on("webrtc:renegotiate-request", ({ sessionId, resetPeer } = {}) => {
       const room = ensureJoined(sessionId);
       if (!room) return;
       socket.to(`session:${sessionId}`).emit("webrtc:renegotiate-request", {
         fromUserId: socket.user.userId,
+        resetPeer: Boolean(resetPeer),
       });
     });
 
@@ -454,7 +526,14 @@ export function setupRoomSocket(httpServer, app, options = {}) {
       joinedSessionId = null;
     });
 
-    socket.on("disconnect", () => {
+    socket.on("disconnect", (reason) => {
+      console.info("[Socket.IO Disconnect]", {
+        socketId: socket.id,
+        sessionId: joinedSessionId,
+        userId: socket.user.userId,
+        role: socket.user.role,
+        reason,
+      });
       cleanupMembership(joinedSessionId);
       joinedSessionId = null;
     });

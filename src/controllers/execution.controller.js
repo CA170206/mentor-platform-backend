@@ -199,7 +199,7 @@ export const getSessionIceServers = async (req, res) => {
       });
     }
 
-    const config = getIceServersConfig();
+    const config = await getIceServersConfig(userId);
     return res.status(200).json({
       success: true,
       ...config,
