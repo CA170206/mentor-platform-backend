@@ -26,12 +26,15 @@ const app = express();
 // Security and middleware
 app.use(helmet());
 
+
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || "http://localhost:3000",
-    credentials: true,
-  })
-);
+    origin: [
+      "http://localhost:3000",
+      "https://mentor-platform-frontend-kappa.vercel.app/"
+    ],
+    credentials: true
+  }));
 
 app.use(express.json());
 app.use(cookieParser());
