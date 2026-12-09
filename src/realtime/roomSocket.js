@@ -70,26 +70,60 @@ async function getOrCreateRoomState(sessionId) {
   return room;
 }
 
-export function setupRoomSocket(httpServer, app) {
+function normalizeOrigin(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  return value.trim().replace(/\/+$/, "");
+}
+
+export function setupRoomSocket(httpServer, app, options = {}) {
+  const defaultOrigins = new Set(
+    [
+      "http://localhost:3000",
+      "https://mentor-platform-frontend-kappa.vercel.app",
+      process.env.CLIENT_URL,
+      ...(process.env.CORS_ORIGINS || "").split(","),
+    ]
+      .map(normalizeOrigin)
+      .filter(Boolean)
+  );
+  const allowedOrigins = options.allowedOrigins || defaultOrigins;
+
   const io = new Server(httpServer, {
     cors: {
-      origin: process.env.CLIENT_URL || "http://localhost:3000",
+      origin(origin, callback) {
+        if (!origin) return callback(null, true);
+        const normalized = normalizeOrigin(origin);
+        if (allowedOrigins.has(normalized)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
       credentials: true,
     },
   });
 
   app.set("io", io);
 
-  // Authenticate every WebSocket connection using HTTP-only JWT cookie
+  // Authenticate every WebSocket connection via HTTP-only cookie OR verified short-lived socket handshake token
   io.use(async (socket, next) => {
     try {
       const cookies = parseCookieHeader(socket.request.headers.cookie || "");
-      const token = cookies.mentor_token;
+      const cookieToken = cookies.mentor_token;
+      const handshakeToken =
+        typeof socket.handshake.auth?.token === "string"
+          ? socket.handshake.auth.token.trim()
+          : "";
+      const token = cookieToken || handshakeToken;
+
       if (!token) {
         return next(new Error("Authentication cookie missing."));
       }
 
       const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      if (decoded.purpose && decoded.purpose !== "socket") {
+        return next(new Error("Invalid or expired session token."));
+      }
+
       const user = await prisma.user.findUnique({
         where: { id: decoded.userId },
         select: {

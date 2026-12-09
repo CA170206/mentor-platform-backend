@@ -14,6 +14,13 @@ export const protect = (req, res, next) => {
 
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
+        if (decoded.purpose && decoded.purpose !== "auth") {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid or expired authentication token.",
+            });
+        }
+
         req.user = {
             userId: decoded.userId,
             role: decoded.role,

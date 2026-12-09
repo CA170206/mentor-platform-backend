@@ -1,3 +1,4 @@
+
 import "dotenv/config";
 
 import http from "node:http";
@@ -6,6 +7,7 @@ import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
 import cookieParser from "cookie-parser";
+
 import { prisma } from "./config/prisma.js";
 import { setupRoomSocket } from "./realtime/roomSocket.js";
 
@@ -23,59 +25,80 @@ import dashboardRoutes from "./routes/dashboard.routes.js";
 
 const app = express();
 
-// Trust Vercel / reverse-proxy headers (X-Forwarded-Proto, req.secure)
+// Trust Render's reverse proxy.
 app.set("trust proxy", 1);
 
-// Security and middleware
-app.use(helmet());
+// -----------------------------
+// CORS CONFIGURATION
+// -----------------------------
 
-const envCorsOrigins = [
-  process.env.CLIENT_URL,
-  ...(process.env.CORS_ORIGINS ? process.env.CORS_ORIGINS.split(",") : []),
-]
-  .map((o) => (typeof o === "string" ? o.trim().replace(/\/$/, "") : ""))
-  .filter(Boolean);
+const normalizeOrigin = (value) => {
+  if (typeof value !== "string" || !value.trim()) return null;
 
-const allowedOrigins = Array.from(
-  new Set([
+  return value.trim().replace(/\/+$/, "");
+};
+
+const allowedOrigins = new Set(
+  [
     "http://localhost:3000",
     "https://mentor-platform-frontend-kappa.vercel.app",
-    ...envCorsOrigins,
-  ])
+    process.env.CLIENT_URL,
+    ...(process.env.CORS_ORIGINS || "").split(","),
+  ]
+    .map(normalizeOrigin)
+    .filter(Boolean)
 );
 
 app.use(
   cors({
     origin(origin, callback) {
+      // Allow requests without an Origin header (health checks, server-to-server).
       if (!origin) return callback(null, true);
-      const normalized = origin.replace(/\/$/, "");
-      if (allowedOrigins.includes(normalized)) {
+
+      const normalizedOrigin = normalizeOrigin(origin);
+
+      if (allowedOrigins.has(normalizedOrigin)) {
         return callback(null, true);
       }
+
+      console.warn("Blocked CORS origin:", normalizedOrigin);
       return callback(null, false);
     },
     credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
 
+// -----------------------------
+// SECURITY & GENERAL MIDDLEWARE
+// -----------------------------
+
+app.use(helmet());
 app.use(express.json());
 app.use(cookieParser());
 app.use(morgan("dev"));
 
-// Root route
+// -----------------------------
+// ROOT & HEALTH CHECKS
+// -----------------------------
+
 app.get("/", (req, res) => {
-  res.send("Mentor Platform Backend is running!");
+  res.status(200).send("Mentor Platform Backend is running!");
 });
 
-// Health check
 app.get("/api/health", (req, res) => {
   res.status(200).json({
     success: true,
     message: "Mentor Platform API is running!",
+    environment: process.env.NODE_ENV || "development",
   });
 });
 
-// API routes
+// -----------------------------
+// API ROUTES
+// -----------------------------
+
 app.use("/api/auth", authRoutes);
 app.use("/api/profile", profileRoutes);
 app.use("/api/users", userRoutes);
@@ -88,17 +111,21 @@ app.use("/api/messages", messageRoutes);
 app.use("/api/notifications", notificationRoutes);
 app.use("/api/dashboard", dashboardRoutes);
 
-// DB connectivity check
+// -----------------------------
+// DATABASE HEALTH CHECK
+// -----------------------------
+
 app.get("/api/db-check", async (req, res) => {
   try {
     await prisma.$queryRaw`SELECT 1`;
 
-    res.json({
+    res.status(200).json({
       success: true,
       message: "Neon PostgreSQL connected successfully!",
     });
   } catch (error) {
-    console.error(error);
+    console.error("Database health check failed:", error.message);
+
     res.status(500).json({
       success: false,
       message: "Database connection failed",
@@ -106,14 +133,39 @@ app.get("/api/db-check", async (req, res) => {
   }
 });
 
-const PORT = process.env.PORT || 5000;
-const httpServer = http.createServer(app);
-setupRoomSocket(httpServer, app);
+// -----------------------------
+// HTTP SERVER + SOCKET.IO
+// -----------------------------
 
-if (!process.env.VERCEL) {
-  httpServer.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
-  });
-}
+const PORT = Number(process.env.PORT) || 5000;
+
+const httpServer = http.createServer(app);
+
+// Attach Socket.IO to the SAME HTTP server with matching CORS origins.
+setupRoomSocket(httpServer, app, { allowedOrigins });
+
+// -----------------------------
+// START SERVER
+// -----------------------------
+
+httpServer.listen(PORT, "0.0.0.0", () => {
+  console.log("-----------------------------------");
+  console.log("Mentor Platform Backend Started");
+  console.log(`Port: ${PORT}`);
+  console.log(`Environment: ${process.env.NODE_ENV || "development"}`);
+  console.log("Socket.IO: Enabled");
+  console.log("-----------------------------------");
+});
+
+// Handle server errors.
+httpServer.on("error", (error) => {
+  console.error("HTTP Server Error:", error);
+
+  if (error.code === "EADDRINUSE") {
+    console.error(`Port ${PORT} is already in use.`);
+  }
+
+  process.exit(1);
+});
 
 export default app;

@@ -332,6 +332,25 @@ export const getMe = async (req, res) => {
   }
 };
 
+// ISSUE SHORT-LIVED SOCKET.IO HANDSHAKE TOKEN (authenticated via HTTP-only cookie)
+export const issueSocketToken = (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  const socketToken = jwt.sign(
+    {
+      userId: req.user.userId,
+      role: req.user.role,
+      purpose: "socket",
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: "2m" }
+  );
+
+  return res.status(200).json({
+    success: true,
+    socketToken,
+  });
+};
+
 // REGISTRATION SLOT STATUS (always open for multi-user mentors and students)
 export const getRegistrationStatus = async (req, res) => {
   try {
