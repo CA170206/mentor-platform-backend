@@ -99,7 +99,7 @@ async function fetchCloudflareTurnServers() {
     return cachedDynamicTurn.iceServers;
   }
 
-  const endpoint = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(tokenId)}/credentials/generate`;
+  const endpoint = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(tokenId)}/credentials/generate-ice-server`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
@@ -119,8 +119,8 @@ async function fetchCloudflareTurnServers() {
     const list = Array.isArray(raw?.iceServers)
       ? raw.iceServers
       : raw?.iceServers
-      ? [raw.iceServers]
-      : [];
+        ? [raw.iceServers]
+        : [];
     const normalized = list.map(normalizeIceEntry).filter(Boolean);
     const turnEntries = normalized.filter((e) =>
       e.urls.some((u) => /^turns?:/i.test(u))
