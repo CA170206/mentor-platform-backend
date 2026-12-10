@@ -99,7 +99,7 @@ async function fetchCloudflareTurnServers() {
     return cachedDynamicTurn.iceServers;
   }
 
-  const endpoint = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(tokenId)}/credentials/generate-ice-server`;
+  const endpoint = `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(tokenId)}/credentials/generate-ice-servers`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
